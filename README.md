@@ -1,0 +1,93 @@
+# synology-filestation-mcp
+
+基于 [Synology File Station Web API](https://www.synology.cn/zh-cn/support/developer#tool) 封装的 MCP (Model Context Protocol) 服务，让 AI Agent 可以直接管理群晖 NAS 上的文件：浏览目录、搜索、上传下载、创建/重命名/复制/移动/删除等。
+
+## 环境要求
+
+- Node.js >= 18（开发使用 Node 24 验证）
+- DSM 7.x（已在 DSM 7.2 上实测通过）
+
+## 安装
+
+```bash
+npm install
+```
+
+## 配置
+
+通过环境变量提供 NAS 连接信息（也可复制 `.env.example` 为 `.env` 填写，服务启动时自动加载）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `SYNOLOGY_HOST` | DSM 地址，如 `http://192.168.0.196:5000`（不带末尾斜杠） |
+| `SYNOLOGY_USER` | DSM 账号 |
+| `SYNOLOGY_PASSWORD` | DSM 密码 |
+| `SYNOLOGY_DOWNLOAD_DIR` | 可选，`fs_download` 默认本地保存目录 |
+
+## 在 MCP 客户端中使用
+
+以 Claude Desktop 为例，配置 `claude_desktop_config.json`：
+
+```json
+{
+  "mcpServers": {
+    "synology-filestation": {
+      "command": "node",
+      "args": ["D:/path/to/synology-filestation-mcp/src/index.js"],
+      "env": {
+        "SYNOLOGY_HOST": "http://192.168.0.196:5000",
+        "SYNOLOGY_USER": "your_username",
+        "SYNOLOGY_PASSWORD": "your_password"
+      }
+    }
+  }
+}
+```
+
+服务使用 stdio 传输，首次调用工具时才会登录 NAS（懒连接）。
+
+## 工具清单
+
+| 工具 | 说明 | 底层 API |
+| --- | --- | --- |
+| `fs_list_shares` | 列出共享文件夹 | SYNO.FileStation.List / list_share |
+| `fs_list` | 列出目录内容（支持分页、排序、通配符过滤） | SYNO.FileStation.List / list |
+| `fs_get_info` | 获取文件/目录详细信息 | SYNO.FileStation.List / getinfo |
+| `fs_search` | 按模式搜索文件（自动轮询直到完成） | SYNO.FileStation.Search / start+list |
+| `fs_search_stop` | 停止搜索任务 | SYNO.FileStation.Search / stop |
+| `fs_search_clean` | 清理所有搜索任务 | SYNO.FileStation.Search / clean |
+| `fs_create_folder` | 创建文件夹 | SYNO.FileStation.CreateFolder / create |
+| `fs_rename` | 重命名文件/文件夹 | SYNO.FileStation.Rename / rename |
+| `fs_copy_move` | 复制/移动（异步任务，返回 taskid） | SYNO.FileStation.CopyMove / start |
+| `fs_task_status` | 查询后台任务进度 | SYNO.FileStation.BackgroundTask / list |
+| `fs_delete` | 删除（异步任务，不可恢复） | SYNO.FileStation.Delete / start |
+| `fs_download` | 下载 NAS 文件到本机目录 | SYNO.FileStation.Download / download |
+| `fs_upload` | 上传本机文件到 NAS | SYNO.FileStation.Upload / upload |
+
+## 测试
+
+```bash
+SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx npm test
+```
+
+冒烟测试会对 NAS 执行完整链路：登录 → 列出共享文件夹 → 建目录 → 上传 → 列表 → 查信息 → 重命名 → 复制 → 搜索 → 下载校验内容 → 删除清理 → 登出。测试会在某个可写共享文件夹下创建 `mcp-smoke-test` 临时目录，结束后自动删除。
+
+## 实现说明（DSM 7.x 兼容性）
+
+- 启动时先调 `SYNO.API.Info` 发现各 API 的 path 与版本，登录走 `SYNO.API.Auth`（format=sid）。
+- `SYNO.FileStation.List` v2 的 `additional` 参数要求 JSON 数组格式（如 `["size","time"]`），逗号分隔字符串会被静默忽略。
+- 文件信息查询使用 `SYNO.FileStation.List / getinfo`（`SYNO.FileStation.Info / get` 返回的是 File Station 服务器配置，不是文件信息）。
+- 上传使用 API version 2：实测 v3 下 `overwrite` 参数不生效，同名文件返回 414。上传时 sid 通过表单字段和 `Cookie: id=<sid>` 双通道传递。
+- 复制/移动/删除为异步任务；DSM 7.x 的 `SYNO.FileStation.BackgroundTask` 只有 `list` 方法（无 `status`），按 taskid 过滤查询进度。
+- 搜索为异步任务，工具内部轮询 `list` 直至 `finished`。
+
+## 目录结构
+
+```
+src/
+  index.js    MCP Server 入口（stdio）
+  client.js   Synology API 客户端：API 发现、认证、请求封装、错误码映射
+  tools/      每个 File Station API 一个工具模块
+test/
+  smoke.mjs   对真实 NAS 的全链路冒烟测试
+```

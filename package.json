@@ -1,0 +1,21 @@
+{
+  "name": "synology-filestation-mcp",
+  "version": "1.0.0",
+  "description": "MCP server wrapping Synology File Station Web API",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "synology-filestation-mcp": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test/smoke.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.18.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
