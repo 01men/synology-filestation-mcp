@@ -1,10 +1,15 @@
 # synology-filestation-mcp
 
-基于 [Synology File Station Web API](https://www.synology.cn/zh-cn/support/developer#tool) 封装的 MCP (Model Context Protocol) 服务，让 AI Agent 可以直接管理群晖 NAS 上的文件：浏览目录、搜索、上传下载、创建/重命名/复制/移动/删除等。
+基于 [Synology File Station Web API](https://www.synology.cn/zh-cn/support/developer#tool) 封装的 MCP (Model Context Protocol) 服务，让 AI Agent 可以直接管理群晖 NAS 上的文件：浏览目录、搜索、上传下载、创建/重命名/复制/移动/删除、压缩/解压等。
+
+支持两种运行模式：
+
+- **stdio 本地模式**（`src/index.js`）：在个人电脑上跑，凭据放本地环境变量
+- **Streamable HTTP 远程模式**（`src/http.js`）：集中部署到服务器，多人共用，各自的 NAS 凭据通过请求头传入
 
 ## 环境要求
 
-- Node.js >= 18（开发使用 Node 24 验证）
+- Node.js >= 18（开发使用 Node 24 验证；低版本 glibc 服务器可用 [unofficial-builds](https://unofficial-builds.nodejs.org/) 的 glibc-217 构建）
 - DSM 7.x（已在 DSM 7.2 上实测通过）
 
 ## 安装
@@ -13,18 +18,16 @@
 npm install
 ```
 
-## 配置
+## 模式一：stdio 本地模式
 
 通过环境变量提供 NAS 连接信息（也可复制 `.env.example` 为 `.env` 填写，服务启动时自动加载）：
 
 | 变量 | 说明 |
 | --- | --- |
-| `SYNOLOGY_HOST` | DSM 地址，如 `http://192.168.0.196:5000`（不带末尾斜杠） |
+| `SYNOLOGY_HOST` | DSM 地址，如 `http://192.168.1.1:5000`（不带末尾斜杠） |
 | `SYNOLOGY_USER` | DSM 账号 |
 | `SYNOLOGY_PASSWORD` | DSM 密码 |
 | `SYNOLOGY_DOWNLOAD_DIR` | 可选，`fs_download` 默认本地保存目录 |
-
-## 在 MCP 客户端中使用
 
 以 Claude Desktop 为例，配置 `claude_desktop_config.json`：
 
@@ -35,7 +38,7 @@ npm install
       "command": "node",
       "args": ["D:/path/to/synology-filestation-mcp/src/index.js"],
       "env": {
-        "SYNOLOGY_HOST": "http://192.168.0.196:5000",
+        "SYNOLOGY_HOST": "http://192.168.1.1:5000",
         "SYNOLOGY_USER": "your_username",
         "SYNOLOGY_PASSWORD": "your_password"
       }
@@ -44,7 +47,62 @@ npm install
 }
 ```
 
-服务使用 stdio 传输，首次调用工具时才会登录 NAS（懒连接）。
+## 模式二：HTTP 远程模式（多人共用）
+
+服务端启动：
+
+```bash
+# .env 或环境变量
+SYNOLOGY_HOST=http://192.168.1.1:5000   # 默认 NAS 地址（客户端可用 X-NAS-Host 覆盖）
+PORT=3000
+MCP_AUTH_TOKEN=<随机令牌>                # 设置后客户端必须带 Bearer token
+
+npm run start:http
+```
+
+特性：
+
+- **多用户**：每个 MCP 会话独立持有 NAS 登录态（sid 池），互不串号
+- **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到服务端环境变量（支持服务端统一托管账号）
+- **鉴权**：设置 `MCP_AUTH_TOKEN` 后，所有 `/mcp` 请求必须带 `Authorization: Bearer <token>`
+- **会话管理**：空闲 30 分钟自动清理并登出 NAS（`SESSION_IDLE_TTL_MS` 可调）
+- **健康检查**：`GET /health`
+
+客户端配置（支持远程 MCP 的客户端，url 方式）：
+
+```json
+{
+  "mcpServers": {
+    "synology-filestation": {
+      "url": "http://<部署服务器>:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_AUTH_TOKEN>",
+        "X-NAS-User": "同事自己的 NAS 账号",
+        "X-NAS-Password": "同事自己的 NAS 密码"
+      }
+    }
+  }
+}
+```
+
+systemd 部署示例：
+
+```ini
+[Unit]
+Description=Synology FileStation MCP (HTTP)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/synology-filestation-mcp
+ExecStart=/usr/bin/node src/http.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> 安全提示：生产环境建议用 HTTPS（反向代理）终止 TLS，避免 NAS 凭据在请求头中明文传输。
 
 ## 工具清单
 
@@ -100,9 +158,14 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 
 ```
 src/
-  index.js    MCP Server 入口（stdio）
+  index.js    stdio 入口（本地模式）
+  http.js     HTTP 入口（远程模式，Streamable HTTP + 多用户会话池）
+  server.js   共享的 MCP Server 构建（注册全部工具）
+  env.js      .env 加载
   client.js   Synology API 客户端：API 发现、认证、请求封装、错误码映射
   tools/      每个 File Station API 一个工具模块
 test/
-  smoke.mjs   对真实 NAS 的全链路冒烟测试
+  smoke.mjs      对真实 NAS 的全链路冒烟测试（stdio 层逻辑）
+  http-smoke.mjs HTTP 模式自测（鉴权、会话、工具调用、会话关闭）
+  extended.mjs   扩展能力测试（多格式、批量、解压、回收站）
 ```
