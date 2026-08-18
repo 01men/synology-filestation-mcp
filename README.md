@@ -63,6 +63,8 @@ npm install
 | `fs_delete` | 删除（异步任务，不可恢复） | SYNO.FileStation.Delete / start |
 | `fs_download` | 下载 NAS 文件到本机目录 | SYNO.FileStation.Download / download |
 | `fs_upload` | 上传本机文件到 NAS | SYNO.FileStation.Upload / upload |
+| `fs_compress` | NAS 端压缩为 zip/7z（异步任务） | SYNO.FileStation.Compress / start |
+| `fs_extract` | NAS 端解压缩（异步任务，目标目录需已存在） | SYNO.FileStation.Extract / start |
 
 ## 测试
 
@@ -72,6 +74,8 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 
 冒烟测试会对 NAS 执行完整链路：登录 → 列出共享文件夹 → 建目录 → 上传 → 列表 → 查信息 → 重命名 → 复制 → 搜索 → 下载校验内容 → 删除清理 → 登出。测试会在某个可写共享文件夹下创建 `mcp-smoke-test` 临时目录，结束后自动删除。
 
+另有扩展能力测试 `test/extended.mjs`（`node test/extended.mjs`，同样读取环境变量）：覆盖 23 种文件格式（文档/图片/视频/音频/压缩包/数据库/虚拟机镜像）的上传下载逐字节校验、批量复制/移动/删除、NAS 端解压、回收站落点检查，以及权限与安全能力边界探测。
+
 ## 实现说明（DSM 7.x 兼容性）
 
 - 启动时先调 `SYNO.API.Info` 发现各 API 的 path 与版本，登录走 `SYNO.API.Auth`（format=sid）。
@@ -80,6 +84,17 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 - 上传使用 API version 2：实测 v3 下 `overwrite` 参数不生效，同名文件返回 414。上传时 sid 通过表单字段和 `Cookie: id=<sid>` 双通道传递。
 - 复制/移动/删除为异步任务；DSM 7.x 的 `SYNO.FileStation.BackgroundTask` 只有 `list` 方法（无 `status`），按 taskid 过滤查询进度。
 - 搜索为异步任务，工具内部轮询 `list` 直至 `finished`。
+- `SYNO.FileStation.Extract` 的目标目录必须预先存在，否则返回 408（No such file or directory）。
+- `SYNO.FileStation.Compress` 依赖账号在 DSM 中的应用权限；若返回 105（session does not have permission），需在 DSM 控制面板为账号授予相应权限。
+
+## 能力边界（不属于 File Station API 范围）
+
+以下能力在官方 File Station API 中**不存在**，本 MCP 无法提供：
+
+- **ACL 权限管理**：属 DSM 控制面板功能（SYNO.Core.* 私有接口，非公开 File Station API）。
+- **共享文件夹 AES 加密**：属 DSM 存储管理功能（创建/挂载加密共享文件夹）。
+- **防篡改（只读/不可删除标记）**：File Station API 无设置入口；可通过共享文件夹只读挂载间接实现。
+- **网络回收站**：删除行为自动遵循各共享文件夹的回收站设置（开启后删除的文件进入 `<share>/#recycle`），API 无需也无法单独控制。
 
 ## 目录结构
 

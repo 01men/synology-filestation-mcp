@@ -11,6 +11,8 @@ import { registerCopyMoveTools } from './tools/copyMove.js';
 import { registerDeleteTools } from './tools/delete.js';
 import { registerDownloadTools } from './tools/download.js';
 import { registerUploadTools } from './tools/upload.js';
+import { registerCompressTools } from './tools/compress.js';
+import { registerExtractTools } from './tools/extract.js';
 
 // 简易 .env 加载（避免引入 dotenv 依赖）
 try {
@@ -46,6 +48,8 @@ registerCopyMoveTools(server, getClient);
 registerDeleteTools(server, getClient);
 registerDownloadTools(server, getClient);
 registerUploadTools(server, getClient);
+registerCompressTools(server, getClient);
+registerExtractTools(server, getClient);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

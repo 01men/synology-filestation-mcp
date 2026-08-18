@@ -189,6 +189,8 @@ export class SynologyClient {
         'SYNO.FileStation.Delete',
         'SYNO.FileStation.Upload',
         'SYNO.FileStation.Download',
+        'SYNO.FileStation.Compress',
+        'SYNO.FileStation.Extract',
         'SYNO.FileStation.BackgroundTask',
       ]);
     }
