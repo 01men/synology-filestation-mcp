@@ -1,8 +1,8 @@
-// NAS 账户分组令牌自测：账户 CRUD → 令牌绑定 → 引用保护 → 持令牌 initialize 路由 → 旧式令牌回归
+// NAS 账户分组令牌自测：账户 CRUD → 令牌绑定 → 引用保护 → 持令牌 initialize 路由 → 旧式令牌回归 → X-NAS-IP 不再提供注册表凭据
 // 不依赖真实 NAS：账户 host 指向不可达地址，仅验证凭据解析路由
 // 用法: npm run test:accounts
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -13,6 +13,7 @@ const ENV_TOKEN = 'test-env-token';
 const TMP_DIR = fileURLToPath(new URL('./tmp', import.meta.url));
 const ACCOUNTS_FILE = `${TMP_DIR}/accounts-${process.pid}.json`;
 const TOKENS_FILE = `${TMP_DIR}/tokens-${process.pid}.json`;
+const REGISTRY_FILE = `${TMP_DIR}/registry-${process.pid}.json`;
 
 let passed = 0;
 const ok = (n, d = '') => { passed++; console.log(`  ✔ ${n}${d ? ' — ' + d : ''}`); };
@@ -31,13 +32,14 @@ async function adminApi(path, opts = {}) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-async function rpc(token, method, params, { sessionId, id = 1 } = {}) {
+async function rpc(token, method, params, { sessionId, id = 1, extraHeaders = {} } = {}) {
   const res = await fetch(`${BASE}/mcp`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
       Authorization: `Bearer ${token}`,
+      ...extraHeaders,
       ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
     },
     body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
@@ -46,8 +48,12 @@ async function rpc(token, method, params, { sessionId, id = 1 } = {}) {
   return { status: res.status, sid: res.headers.get('mcp-session-id'), body: text ? parseSse(text) : null };
 }
 
-// 启动服务（全部存储指向临时文件，不触碰真实 nas-accounts.json / nas-tokens.json）
+// 启动服务（全部存储指向临时文件，不触碰真实 nas-accounts.json / nas-tokens.json / nas-registry.json）
 mkdirSync(TMP_DIR, { recursive: true });
+// 注册表故意带 user/password 字段：用于验证这些字段已被废弃、不再作为凭据来源
+writeFileSync(REGISTRY_FILE, JSON.stringify([
+  { name: 'Test_NAS', ip: '10.255.255.1', host: 'http://10.255.255.1:5000', user: 'qhadmin', password: 'should-be-ignored' },
+]));
 const server = spawn(process.execPath, ['src/http.js'], {
   cwd: ROOT,
   env: {
@@ -57,6 +63,7 @@ const server = spawn(process.execPath, ['src/http.js'], {
     MCP_AUTH_TOKEN: ENV_TOKEN,
     NAS_ACCOUNTS_FILE: ACCOUNTS_FILE,
     NAS_TOKENS_FILE: TOKENS_FILE,
+    NAS_REGISTRY_FILE: REGISTRY_FILE,
     SYNOLOGY_HOST: '', SYNOLOGY_USER: '', SYNOLOGY_PASSWORD: '',
   },
   stdio: ['ignore', 'pipe', 'inherit'],
@@ -135,7 +142,16 @@ try {
   }
   ok('旧式鉴权与凭据解析', '400 missing NAS credentials');
 
-  console.log('8. 先删令牌再删账户应成功');
+  console.log('8. 回归：X-NAS-IP 只路由不提供凭据（注册表 user/password 已废弃）');
+  const viaIp = await rpc(ENV_TOKEN, 'initialize', {
+    protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' },
+  }, { extraHeaders: { 'X-NAS-IP': '10.255.255.1' } });
+  if (viaIp.status !== 400 || !String(viaIp.body?.error?.message || '').includes('missing NAS credentials')) {
+    fail('X-NAS-IP registry creds', `注册表凭据仍生效？got ${viaIp.status}: ${JSON.stringify(viaIp.body)}`);
+  }
+  ok('X-NAS-IP 不再提供注册表凭据', '400 missing NAS credentials');
+
+  console.log('9. 先删令牌再删账户应成功');
   const delTok = await adminApi(`/admin/api/tokens/${tok.body.token}`, { method: 'DELETE' });
   if (delTok.status !== 200) fail('delete token', `got ${delTok.status}`);
   const delAcc = await adminApi(`/admin/api/accounts/${acc.id}`, { method: 'DELETE' });
@@ -147,4 +163,5 @@ try {
   server.kill();
   rmSync(ACCOUNTS_FILE, { force: true });
   rmSync(TOKENS_FILE, { force: true });
+  rmSync(REGISTRY_FILE, { force: true });
 }

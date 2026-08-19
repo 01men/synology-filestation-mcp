@@ -63,15 +63,15 @@ npm run start:http
 特性：
 
 - **多用户**：每个 MCP 会话独立持有 NAS 登录态（sid 池），互不串号
-- **多 NAS 路由**：客户端通过请求头 `X-NAS-IP` 指定目标 NAS 的 IP（或设备名），服务端在注册表 `nas-registry.json`（路径可用 `NAS_REGISTRY_FILE` 覆盖，格式见 `nas-registry.example.json`，含各设备的地址与凭据，已加入 .gitignore）中查找并路由；查不到返回 400 并列出可用设备。优先级：`X-NAS-IP` 注册表 > `X-NAS-Host` 头 > 服务端 `SYNOLOGY_HOST` 默认
-- **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到注册表条目或服务端环境变量（支持服务端统一托管账号）
+- **多 NAS 路由**：客户端通过请求头 `X-NAS-IP` 指定目标 NAS 的 IP（或设备名），服务端在注册表 `nas-registry.json`（路径可用 `NAS_REGISTRY_FILE` 覆盖，格式见 `nas-registry.example.json`，只含各设备的地址，已加入 .gitignore）中查找并路由；查不到返回 400 并列出可用设备。注册表**只用于路由，不提供凭据**（`user`/`password` 字段已废弃）。优先级：`X-NAS-IP` 注册表 > `X-NAS-Host` 头 > 服务端 `SYNOLOGY_HOST` 默认
+- **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到服务端环境变量（支持服务端统一托管账号）。客户端与 server 均未提供凭据时返回 400，无法访问 NAS
 - **鉴权**：`/mcp` 请求必须带 `Authorization: Bearer <token>`；有效令牌 = 环境变量 `MCP_AUTH_TOKEN`（内置兜底）∪ `nas-tokens.json` 中的令牌（管理界面维护）。两者都未配置时不鉴权
-- **令牌管理界面**：设置 `ADMIN_TOKEN` 后，浏览器访问 `http://<服务器>:3000/admin`，输入 ADMIN_TOKEN 登录，可为成员/部门生成或删除访问令牌（持久化在 `nas-tokens.json`，路径可用 `NAS_TOKENS_FILE` 覆盖，已加入 .gitignore）。生成令牌时可选择**绑定 NAS**：绑定后持该令牌的会话强制路由到这台 NAS（忽略客户端 `X-NAS-IP`），实现部门级隔离；不绑定则成员可用 `X-NAS-IP` 自选
+- **令牌管理界面**：设置 `ADMIN_TOKEN` 后，浏览器访问 `http://<服务器>:3000/admin`，输入 ADMIN_TOKEN 登录，可为成员/部门生成或删除访问令牌（持久化在 `nas-tokens.json`，路径可用 `NAS_TOKENS_FILE` 覆盖，已加入 .gitignore）。生成令牌时可选择**绑定 NAS**：绑定后持该令牌的会话强制路由到这台 NAS（忽略客户端 `X-NAS-IP`）；不绑定则成员可用 `X-NAS-IP` 自选。注意无论是否绑定 NAS，凭据都只来自绑定账户、客户端请求头或服务端环境变量，注册表不再提供凭据
 - **NAS 账户分组令牌**：管理界面可保存 NAS 账户（备注名、服务地址、账户、密码，持久化在 `nas-accounts.json`，路径可用 `NAS_ACCOUNTS_FILE` 覆盖，格式见 `nas-accounts.example.json`，已加入 .gitignore；列表与 API 均不回显密码）。生成令牌时可**绑定 NAS 账户**：持该令牌的会话用所绑定账户登录 DSM，继承该账户的 File Station 权限，客户端无需也无法提供凭据（忽略 `X-NAS-*` 头）；账户被令牌引用时不可删除。凭据解析优先级：令牌绑定 NAS 账户 > 令牌绑定 nasIp > `X-NAS-IP` > `X-NAS-Host` > 服务端 `SYNOLOGY_HOST`
 - **会话管理**：空闲 30 分钟自动清理并登出 NAS（`SESSION_IDLE_TTL_MS` 可调）
 - **健康检查**：`GET /health`（含 `nas_devices` 已注册设备清单）
 
-客户端配置（支持远程 MCP 的客户端，url 方式）：
+客户端配置（支持远程 MCP 的客户端，url 方式）。`X-NAS-IP` 只决定路由到哪台 NAS，凭据仍需请求头提供：
 
 ```json
 {
@@ -80,7 +80,24 @@ npm run start:http
       "url": "http://<部署服务器>:3000/mcp",
       "headers": {
         "Authorization": "Bearer <MCP_AUTH_TOKEN>",
-        "X-NAS-IP": "192.168.0.196"
+        "X-NAS-IP": "192.168.0.196",
+        "X-NAS-User": "同事自己的 NAS 账号",
+        "X-NAS-Password": "同事自己的 NAS 密码"
+      }
+    }
+  }
+}
+```
+
+若令牌绑定了 NAS 账户，则只需带令牌，无需任何 `X-NAS-*` 头：
+
+```json
+{
+  "mcpServers": {
+    "synology-filestation": {
+      "url": "http://<部署服务器>:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <绑定 NAS 账户的令牌>"
       }
     }
   }
@@ -153,7 +170,7 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 
 另有扩展能力测试 `test/extended.mjs`（`node test/extended.mjs`，同样读取环境变量）：覆盖 23 种文件格式（文档/图片/视频/音频/压缩包/数据库/虚拟机镜像）的上传下载逐字节校验、批量复制/移动/删除、NAS 端解压、回收站落点检查，以及权限与安全能力边界探测。
 
-NAS 账户分组令牌自测 `npm run test:accounts`（不依赖真实 NAS）：覆盖账户增删与密码不回显、必填校验、令牌绑定账户（含非法 accountId 400）、引用保护（被引用账户不可删）、持绑定令牌 initialize 的凭据路由，以及旧式令牌的鉴权回归。
+NAS 账户分组令牌自测 `npm run test:accounts`（不依赖真实 NAS）：覆盖账户增删与密码不回显、必填校验、令牌绑定账户（含非法 accountId 400）、引用保护（被引用账户不可删）、持绑定令牌 initialize 的凭据路由，旧式令牌的鉴权回归，以及 `X-NAS-IP` 只路由不提供凭据的回归（注册表 `user`/`password` 字段已废弃）。
 
 ## 实现说明（DSM 7.x 兼容性）
 

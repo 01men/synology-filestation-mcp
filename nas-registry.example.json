@@ -1,8 +1,8 @@
 [
-  { "name": "Finance_NAS",     "ip": "192.168.0.191", "host": "http://192.168.0.191:5000", "user": "qhadmin", "password": "your_password" },
-  { "name": "Strategic_NAS",   "ip": "192.168.0.192", "host": "http://192.168.0.192:5000", "user": "qhadmin", "password": "your_password" },
-  { "name": "Marketing_NAS",   "ip": "192.168.0.193", "host": "http://192.168.0.193:5000", "user": "qhadmin", "password": "your_password" },
-  { "name": "Development_NAS", "ip": "192.168.0.194", "host": "http://192.168.0.194:5000", "user": "qhadmin", "password": "your_password" },
-  { "name": "MQ_Nas",          "ip": "192.168.0.195", "host": "http://192.168.0.195:5000", "user": "qhadmin", "password": "your_password" },
-  { "name": "RongQi_NAS",      "ip": "192.168.0.196", "host": "http://192.168.0.196:5000", "user": "qhadmin", "password": "your_password" }
+  { "name": "Finance_NAS",     "ip": "192.168.0.191", "host": "http://192.168.0.191:5000" },
+  { "name": "Strategic_NAS",   "ip": "192.168.0.192", "host": "http://192.168.0.192:5000" },
+  { "name": "Marketing_NAS",   "ip": "192.168.0.193", "host": "http://192.168.0.193:5000" },
+  { "name": "Development_NAS", "ip": "192.168.0.194", "host": "http://192.168.0.194:5000" },
+  { "name": "MQ_Nas",          "ip": "192.168.0.195", "host": "http://192.168.0.195:5000" },
+  { "name": "RongQi_NAS",      "ip": "192.168.0.196", "host": "http://192.168.0.196:5000" }
 ]

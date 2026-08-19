@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // HTTP 入口：远程模式 (Streamable HTTP transport)
 // 多用户凭据通过请求头传入：X-NAS-User / X-NAS-Password / X-NAS-Host(可选，缺省用服务端 SYNOLOGY_HOST)
-// 多 NAS 路由：请求头 X-NAS-IP 指定目标 NAS 的 IP（或设备名），服务端查 nas-registry.json 得到地址与凭据
+// 多 NAS 路由：请求头 X-NAS-IP 指定目标 NAS 的 IP（或设备名），服务端查 nas-registry.json 得到地址（凭据需客户端头或环境变量提供）
 // 若设置了 MCP_AUTH_TOKEN 或存在 nas-tokens.json，请求必须带 Authorization: Bearer <token>
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -24,11 +24,11 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || null;
 const DEFAULT_NAS_HOST = process.env.SYNOLOGY_HOST || null;
 const IDLE_TTL_MS = Number(process.env.SESSION_IDLE_TTL_MS || 30 * 60 * 1000);
 
-// NAS 注册表：X-NAS-IP -> { name, ip, host, user, password }
+// NAS 注册表：X-NAS-IP -> { name, ip, host }（仅用于路由取地址，不提供凭据；user/password 字段已废弃）
 // 文件不存在时注册表为空，行为退化为单 NAS 模式（向后兼容）
 const REGISTRY_FILE = process.env.NAS_REGISTRY_FILE
   || fileURLToPath(new URL('../nas-registry.json', import.meta.url));
-/** @type {Array<{name:string, ip:string, host:string, user?:string, password?:string}>} */
+/** @type {Array<{name:string, ip:string, host:string}>} */
 let nasRegistry = [];
 try {
   nasRegistry = JSON.parse(readFileSync(REGISTRY_FILE, 'utf8'));
@@ -110,7 +110,8 @@ app.post('/mcp', async (req, res) => {
 
     // 从请求头取 NAS 凭据（缺省回落到服务端环境变量，支持服务端统一托管账号）
     // 最高优先级：令牌绑定 NAS 账户（accountId）——host/user/password 全部取账户，忽略客户端 X-NAS-* 头
-    // 其次 X-NAS-IP：按 IP/设备名查注册表路由到对应 NAS，凭据取注册表（仍可被请求头覆盖）
+    // 其次 X-NAS-IP：按 IP/设备名查注册表只用于路由（取 host），注册表不再提供凭据，
+    //   凭据必须由客户端 X-NAS-User/X-NAS-Password 或服务端环境变量提供
     // 若令牌绑定了 NAS（管理界面设置），则强制路由到该 NAS，忽略客户端 X-NAS-IP
     let nasHost, nasUser, nasPassword;
     if (req.tokenEntry?.accountId) {
@@ -138,8 +139,8 @@ app.post('/mcp', async (req, res) => {
           });
         }
         nasHost = entry.host;
-        nasUser = req.headers['x-nas-user'] || entry.user || process.env.SYNOLOGY_USER;
-        nasPassword = req.headers['x-nas-password'] || entry.password || process.env.SYNOLOGY_PASSWORD;
+        nasUser = req.headers['x-nas-user'] || process.env.SYNOLOGY_USER;
+        nasPassword = req.headers['x-nas-password'] || process.env.SYNOLOGY_PASSWORD;
       } else {
         nasHost = req.headers['x-nas-host'] || DEFAULT_NAS_HOST;
         nasUser = req.headers['x-nas-user'] || process.env.SYNOLOGY_USER;
