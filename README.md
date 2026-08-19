@@ -63,12 +63,30 @@ npm run start:http
 特性：
 
 - **多用户**：每个 MCP 会话独立持有 NAS 登录态（sid 池），互不串号
-- **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到服务端环境变量（支持服务端统一托管账号）
-- **鉴权**：设置 `MCP_AUTH_TOKEN` 后，所有 `/mcp` 请求必须带 `Authorization: Bearer <token>`
+- **多 NAS 路由**：客户端通过请求头 `X-NAS-IP` 指定目标 NAS 的 IP（或设备名），服务端在注册表 `nas-registry.json`（路径可用 `NAS_REGISTRY_FILE` 覆盖，格式见 `nas-registry.example.json`，含各设备的地址与凭据，已加入 .gitignore）中查找并路由；查不到返回 400 并列出可用设备。优先级：`X-NAS-IP` 注册表 > `X-NAS-Host` 头 > 服务端 `SYNOLOGY_HOST` 默认
+- **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到注册表条目或服务端环境变量（支持服务端统一托管账号）
+- **鉴权**：`/mcp` 请求必须带 `Authorization: Bearer <token>`；有效令牌 = 环境变量 `MCP_AUTH_TOKEN`（内置兜底）∪ `nas-tokens.json` 中的令牌（管理界面维护）。两者都未配置时不鉴权
+- **令牌管理界面**：设置 `ADMIN_TOKEN` 后，浏览器访问 `http://<服务器>:3000/admin`，输入 ADMIN_TOKEN 登录，可为成员/部门生成或删除访问令牌（持久化在 `nas-tokens.json`，路径可用 `NAS_TOKENS_FILE` 覆盖，已加入 .gitignore）。生成令牌时可选择**绑定 NAS**：绑定后持该令牌的会话强制路由到这台 NAS（忽略客户端 `X-NAS-IP`），实现部门级隔离；不绑定则成员可用 `X-NAS-IP` 自选
 - **会话管理**：空闲 30 分钟自动清理并登出 NAS（`SESSION_IDLE_TTL_MS` 可调）
-- **健康检查**：`GET /health`
+- **健康检查**：`GET /health`（含 `nas_devices` 已注册设备清单）
 
 客户端配置（支持远程 MCP 的客户端，url 方式）：
+
+```json
+{
+  "mcpServers": {
+    "synology-filestation": {
+      "url": "http://<部署服务器>:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_AUTH_TOKEN>",
+        "X-NAS-IP": "192.168.0.196"
+      }
+    }
+  }
+}
+```
+
+不配 `X-NAS-IP` 时也可继续用各自账号直连（保持向后兼容）：
 
 ```json
 {
@@ -159,7 +177,9 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 ```
 src/
   index.js    stdio 入口（本地模式）
-  http.js     HTTP 入口（远程模式，Streamable HTTP + 多用户会话池）
+  http.js     HTTP 入口（远程模式，Streamable HTTP + 多用户会话池 + NASIP 路由）
+  admin.js    Token 管理界面与 API（/admin，需 ADMIN_TOKEN）
+  tokens.js   MCP 访问令牌存储（nas-tokens.json 持久化）
   server.js   共享的 MCP Server 构建（注册全部工具）
   env.js      .env 加载
   client.js   Synology API 客户端：API 发现、认证、请求封装、错误码映射
