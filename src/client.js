@@ -152,25 +152,47 @@ export class SynologyClient {
     this.sid = null;
   }
 
+  /** 会话失效错误码：超时 / 重复登录互踢 / SID not found */
+  static SESSION_ERRORS = new Set([106, 107, 119]);
+
   /**
-   * 通用 GET 请求
+   * 透明重登录包装：会话失效时自动重新登录并重试一次，调用方无感
+   * @param {() => Promise<T>} fn 内部使用 this.sid 的一次请求
+   */
+  async withReauth(fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof SynologyApiError && SynologyClient.SESSION_ERRORS.has(e.code) && this.sid) {
+        this.sid = null;
+        await this.login();
+        return await fn();
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * 通用 GET 请求（自动处理会话失效重试）
    * @param {string} api     如 SYNO.FileStation.List
    * @param {string|number} version
    * @param {string} method  如 list
    * @param {object} params  其余查询参数
    */
   async get(api, version, method, params = {}) {
-    const entry = this.entryFor(api);
-    const qs = new URLSearchParams({ api, version: String(version), method });
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null) continue;
-      qs.set(k, String(v));
-    }
-    if (this.sid) qs.set('_sid', this.sid);
-    const res = await fetch(`${this.host}/webapi/${entry.path}?${qs}`);
-    const json = await res.json();
-    if (!json.success) throw new SynologyApiError(api, json.error?.code ?? -1, json.error?.errors);
-    return json.data;
+    return this.withReauth(async () => {
+      const entry = this.entryFor(api);
+      const qs = new URLSearchParams({ api, version: String(version), method });
+      for (const [k, v] of Object.entries(params)) {
+        if (v === undefined || v === null) continue;
+        qs.set(k, String(v));
+      }
+      if (this.sid) qs.set('_sid', this.sid);
+      const res = await fetch(`${this.host}/webapi/${entry.path}?${qs}`);
+      const json = await res.json();
+      if (!json.success) throw new SynologyApiError(api, json.error?.code ?? -1, json.error?.errors);
+      return json.data;
+    });
   }
 
   /**
