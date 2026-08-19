@@ -67,6 +67,7 @@ npm run start:http
 - **凭据传递**：客户端通过请求头提供自己的 NAS 账号 `X-NAS-User` / `X-NAS-Password`，可选 `X-NAS-Host` 覆盖服务端默认；缺省回落到注册表条目或服务端环境变量（支持服务端统一托管账号）
 - **鉴权**：`/mcp` 请求必须带 `Authorization: Bearer <token>`；有效令牌 = 环境变量 `MCP_AUTH_TOKEN`（内置兜底）∪ `nas-tokens.json` 中的令牌（管理界面维护）。两者都未配置时不鉴权
 - **令牌管理界面**：设置 `ADMIN_TOKEN` 后，浏览器访问 `http://<服务器>:3000/admin`，输入 ADMIN_TOKEN 登录，可为成员/部门生成或删除访问令牌（持久化在 `nas-tokens.json`，路径可用 `NAS_TOKENS_FILE` 覆盖，已加入 .gitignore）。生成令牌时可选择**绑定 NAS**：绑定后持该令牌的会话强制路由到这台 NAS（忽略客户端 `X-NAS-IP`），实现部门级隔离；不绑定则成员可用 `X-NAS-IP` 自选
+- **NAS 账户分组令牌**：管理界面可保存 NAS 账户（备注名、服务地址、账户、密码，持久化在 `nas-accounts.json`，路径可用 `NAS_ACCOUNTS_FILE` 覆盖，格式见 `nas-accounts.example.json`，已加入 .gitignore；列表与 API 均不回显密码）。生成令牌时可**绑定 NAS 账户**：持该令牌的会话用所绑定账户登录 DSM，继承该账户的 File Station 权限，客户端无需也无法提供凭据（忽略 `X-NAS-*` 头）；账户被令牌引用时不可删除。凭据解析优先级：令牌绑定 NAS 账户 > 令牌绑定 nasIp > `X-NAS-IP` > `X-NAS-Host` > 服务端 `SYNOLOGY_HOST`
 - **会话管理**：空闲 30 分钟自动清理并登出 NAS（`SESSION_IDLE_TTL_MS` 可调）
 - **健康检查**：`GET /health`（含 `nas_devices` 已注册设备清单）
 
@@ -152,6 +153,8 @@ SYNOLOGY_HOST=http://192.168.0.196:5000 SYNOLOGY_USER=xxx SYNOLOGY_PASSWORD=xxx 
 
 另有扩展能力测试 `test/extended.mjs`（`node test/extended.mjs`，同样读取环境变量）：覆盖 23 种文件格式（文档/图片/视频/音频/压缩包/数据库/虚拟机镜像）的上传下载逐字节校验、批量复制/移动/删除、NAS 端解压、回收站落点检查，以及权限与安全能力边界探测。
 
+NAS 账户分组令牌自测 `npm run test:accounts`（不依赖真实 NAS）：覆盖账户增删与密码不回显、必填校验、令牌绑定账户（含非法 accountId 400）、引用保护（被引用账户不可删）、持绑定令牌 initialize 的凭据路由，以及旧式令牌的鉴权回归。
+
 ## 实现说明（DSM 7.x 兼容性）
 
 - 启动时先调 `SYNO.API.Info` 发现各 API 的 path 与版本，登录走 `SYNO.API.Auth`（format=sid）。
@@ -180,6 +183,7 @@ src/
   http.js     HTTP 入口（远程模式，Streamable HTTP + 多用户会话池 + NASIP 路由）
   admin.js    Token 管理界面与 API（/admin，需 ADMIN_TOKEN）
   tokens.js   MCP 访问令牌存储（nas-tokens.json 持久化）
+  accounts.js NAS 账户存储（nas-accounts.json 持久化，令牌可绑定账户继承其权限）
   server.js   共享的 MCP Server 构建（注册全部工具）
   env.js      .env 加载
   client.js   Synology API 客户端：API 发现、认证、请求封装、错误码映射
@@ -187,5 +191,6 @@ src/
 test/
   smoke.mjs      对真实 NAS 的全链路冒烟测试（stdio 层逻辑）
   http-smoke.mjs HTTP 模式自测（鉴权、会话、工具调用、会话关闭）
+  accounts.mjs   NAS 账户分组令牌自测（`npm run test:accounts`，不依赖真实 NAS）
   extended.mjs   扩展能力测试（多格式、批量、解压、回收站）
 ```

@@ -11,7 +11,8 @@
     "start": "node src/index.js",
     "start:http": "node src/http.js",
     "test": "node test/smoke.mjs",
-    "test:http": "node test/http-smoke.mjs"
+    "test:http": "node test/http-smoke.mjs",
+    "test:accounts": "node test/accounts.mjs"
   },
   "license": "MIT",
   "dependencies": {

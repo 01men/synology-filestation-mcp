@@ -29,15 +29,29 @@ const PAGE = `<!DOCTYPE html>
 </div>
 <div id="msg"></div>
 <div id="main" style="display:none">
+  <h2 style="font-size:1.05rem">新增 NAS 账户</h2>
+  <div class="row">
+    <label>备注：<input id="aname" placeholder="如：财务部 NAS 账号"></label>
+    <label>服务地址：<input id="ahost" placeholder="http://192.168.0.191:5000"></label>
+    <label>账户：<input id="auser" placeholder="NAS 登录名"></label>
+    <label>密码：<input id="apwd" type="password" placeholder="NAS 密码"></label>
+    <button onclick="addAcc()">保存账户</button>
+  </div>
+  <h2 style="font-size:1.05rem">NAS 账户</h2>
+  <table>
+    <thead><tr><th>备注</th><th>服务地址</th><th>账户</th><th>创建时间</th><th></th></tr></thead>
+    <tbody id="accs"></tbody>
+  </table>
   <h2 style="font-size:1.05rem">新增令牌</h2>
   <div class="row">
     <label>成员/部门：<input id="name" placeholder="如：财务部-张三"></label>
     <label>绑定 NAS：<select id="nasip"><option value="">（不绑定，客户端用 X-NAS-IP 自选）</option></select></label>
+    <label>绑定 NAS 账户：<select id="accid"><option value="">（不绑定）</option></select></label>
     <button onclick="add()">生成令牌</button>
   </div>
   <h2 style="font-size:1.05rem">已有令牌</h2>
   <table>
-    <thead><tr><th>成员/部门</th><th>绑定 NAS</th><th>Token</th><th>创建时间</th><th></th></tr></thead>
+    <thead><tr><th>成员/部门</th><th>绑定 NAS</th><th>NAS 账户</th><th>Token</th><th>创建时间</th><th></th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
 </div>
@@ -54,14 +68,23 @@ async function api(path, opts = {}) {
 }
 async function boot() {
   try {
-    const [tokens, devs] = await Promise.all([api('/admin/api/tokens'), api('/admin/api/nas')]);
+    const [tokens, devs, accs] = await Promise.all([api('/admin/api/tokens'), api('/admin/api/nas'), api('/admin/api/accounts')]);
     document.getElementById('main').style.display = 'block'; msg('');
     const sel = document.getElementById('nasip'); const cur = sel.value;
     sel.innerHTML = '<option value="">（不绑定，客户端用 X-NAS-IP 自选）</option>' +
       devs.map(d => '<option value="' + d.ip + '">' + d.name + ' (' + d.ip + ')</option>').join('');
     sel.value = cur;
+    const asel = document.getElementById('accid'); const acur = asel.value;
+    asel.innerHTML = '<option value="">（不绑定）</option>' +
+      accs.map(a => '<option value="' + a.id + '">' + esc(a.name) + ' (' + esc(a.user) + '@' + esc(a.host) + ')</option>').join('');
+    asel.value = acur;
+    const accName = Object.fromEntries(accs.map(a => [a.id, a.name]));
+    document.getElementById('accs').innerHTML = accs.map(a =>
+      '<tr><td>' + esc(a.name) + '</td><td>' + esc(a.host) + '</td><td>' + esc(a.user) + '</td>' +
+      '<td>' + new Date(a.createdAt).toLocaleString() + '</td>' +
+      '<td><button class="del" onclick="delAcc(\\'' + a.id + '\\')">删除</button></td></tr>').join('');
     document.getElementById('rows').innerHTML = tokens.map(t =>
-      '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.nasIp || '—') + '</td><td class="tok">' + t.token +
+      '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.nasIp || '—') + '</td><td>' + esc(accName[t.accountId] || '—') + '</td><td class="tok">' + t.token +
       ' <button onclick="navigator.clipboard.writeText(\\'' + t.token + '\\')">复制</button></td>' +
       '<td>' + new Date(t.createdAt).toLocaleString() + '</td>' +
       '<td><button class="del" onclick="del(\\'' + t.token + '\\')">删除</button></td></tr>').join('');
@@ -70,7 +93,7 @@ async function boot() {
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 async function add() {
   try {
-    const t = await api('/admin/api/tokens', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value, nasIp: document.getElementById('nasip').value || null }) });
+    const t = await api('/admin/api/tokens', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value, nasIp: document.getElementById('nasip').value || null, accountId: document.getElementById('accid').value || null }) });
     msg('已生成令牌（请复制给成员）：\\n' + t.token);
     document.getElementById('name').value = '';
     boot();
@@ -79,6 +102,19 @@ async function add() {
 async function del(tok) {
   if (!confirm('确认删除该令牌？持有它的客户端将立即无法访问。')) return;
   try { await api('/admin/api/tokens/' + tok, { method: 'DELETE' }); msg('已删除'); boot(); }
+  catch (e) { msg(e.message, true); }
+}
+async function addAcc() {
+  try {
+    await api('/admin/api/accounts', { method: 'POST', body: JSON.stringify({ name: document.getElementById('aname').value, host: document.getElementById('ahost').value, user: document.getElementById('auser').value, password: document.getElementById('apwd').value }) });
+    msg('已保存 NAS 账户');
+    for (const id of ['aname', 'ahost', 'auser', 'apwd']) document.getElementById(id).value = '';
+    boot();
+  } catch (e) { msg(e.message, true); }
+}
+async function delAcc(id) {
+  if (!confirm('确认删除该 NAS 账户？绑定它的令牌将不可用。')) return;
+  try { await api('/admin/api/accounts/' + id, { method: 'DELETE' }); msg('已删除'); boot(); }
   catch (e) { msg(e.message, true); }
 }
 </script>
@@ -91,9 +127,10 @@ async function del(tok) {
  * @param {object} opts
  * @param {string} opts.adminToken
  * @param {import('./tokens.js').TokenStore} opts.store
+ * @param {import('./accounts.js').AccountStore} opts.accounts
  * @param {() => Array<{name:string, ip:string}>} opts.listNas
  */
-export function registerAdmin(app, { adminToken, store, listNas }) {
+export function registerAdmin(app, { adminToken, store, accounts, listNas }) {
   if (!adminToken) return;
 
   app.use('/admin', (req, res, next) => {
@@ -107,14 +144,38 @@ export function registerAdmin(app, { adminToken, store, listNas }) {
 
   app.get('/admin/api/nas', (_req, res) => res.json(listNas()));
 
+  app.get('/admin/api/accounts', (_req, res) => res.json(accounts.list()));
+
+  app.post('/admin/api/accounts', (req, res) => {
+    try {
+      res.status(201).json(accounts.create(req.body || {}));
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.delete('/admin/api/accounts/:id', (req, res) => {
+    const used = store.list().filter((t) => t.accountId === req.params.id).length;
+    if (used > 0) {
+      return res.status(400).json({ error: `仍有 ${used} 个令牌绑定该账户，请先删除对应令牌` });
+    }
+    if (!accounts.remove(req.params.id)) {
+      return res.status(404).json({ error: 'account not found' });
+    }
+    res.json({ ok: true });
+  });
+
   app.get('/admin/api/tokens', (_req, res) => res.json(store.list()));
 
   app.post('/admin/api/tokens', (req, res) => {
-    const { name, nasIp } = req.body || {};
+    const { name, nasIp, accountId } = req.body || {};
     if (nasIp && !listNas().some((d) => d.ip === nasIp)) {
       return res.status(400).json({ error: `unknown nasIp: ${nasIp}` });
     }
-    res.status(201).json(store.create({ name, nasIp }));
+    if (accountId && !accounts.get(accountId)) {
+      return res.status(400).json({ error: `unknown accountId: ${accountId}` });
+    }
+    res.status(201).json(store.create({ name, nasIp, accountId }));
   });
 
   app.delete('/admin/api/tokens/:token', (req, res) => {

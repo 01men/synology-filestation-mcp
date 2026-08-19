@@ -13,6 +13,7 @@ import { SynologyClient } from './client.js';
 import { createMcpServer } from './server.js';
 import { loadDotEnv } from './env.js';
 import { TokenStore } from './tokens.js';
+import { AccountStore } from './accounts.js';
 import { registerAdmin } from './admin.js';
 
 await loadDotEnv();
@@ -47,6 +48,11 @@ const TOKENS_FILE = process.env.NAS_TOKENS_FILE
   || fileURLToPath(new URL('../nas-tokens.json', import.meta.url));
 const tokenStore = new TokenStore(TOKENS_FILE);
 
+// NAS 账户存储（管理界面可增删）；令牌可绑定账户，持该令牌的会话用所绑定账户登录 DSM
+const ACCOUNTS_FILE = process.env.NAS_ACCOUNTS_FILE
+  || fileURLToPath(new URL('../nas-accounts.json', import.meta.url));
+const accountStore = new AccountStore(ACCOUNTS_FILE);
+
 /** 校验 Bearer token，命中返回 { name, nasIp }，未命中返回 null */
 function matchToken(token) {
   if (!token) return null;
@@ -74,6 +80,7 @@ app.use('/mcp', (req, res, next) => {
 registerAdmin(app, {
   adminToken: ADMIN_TOKEN,
   store: tokenStore,
+  accounts: accountStore,
   listNas: () => nasRegistry.map(({ name, ip }) => ({ name, ip })),
 });
 
@@ -102,27 +109,42 @@ app.post('/mcp', async (req, res) => {
     }
 
     // 从请求头取 NAS 凭据（缺省回落到服务端环境变量，支持服务端统一托管账号）
-    // X-NAS-IP 优先：按 IP/设备名查注册表路由到对应 NAS，凭据取注册表（仍可被请求头覆盖）
+    // 最高优先级：令牌绑定 NAS 账户（accountId）——host/user/password 全部取账户，忽略客户端 X-NAS-* 头
+    // 其次 X-NAS-IP：按 IP/设备名查注册表路由到对应 NAS，凭据取注册表（仍可被请求头覆盖）
     // 若令牌绑定了 NAS（管理界面设置），则强制路由到该 NAS，忽略客户端 X-NAS-IP
-    const nasIp = req.tokenEntry?.nasIp || req.headers['x-nas-ip'];
     let nasHost, nasUser, nasPassword;
-    if (nasIp) {
-      const entry = findNasEntry(nasIp);
-      if (!entry) {
-        const available = nasRegistry.map((e) => `${e.name}(${e.ip})`).join(', ') || '(注册表为空)';
+    if (req.tokenEntry?.accountId) {
+      const account = accountStore.get(req.tokenEntry.accountId);
+      if (!account) {
         return res.status(400).json({
           jsonrpc: '2.0',
-          error: { code: -32000, message: `unknown NASIP: ${nasIp}; available: ${available}` },
+          error: { code: -32000, message: `令牌绑定的 NAS 账户不存在（可能已被删除）: ${req.tokenEntry.accountId}` },
           id: null,
         });
       }
-      nasHost = entry.host;
-      nasUser = req.headers['x-nas-user'] || entry.user || process.env.SYNOLOGY_USER;
-      nasPassword = req.headers['x-nas-password'] || entry.password || process.env.SYNOLOGY_PASSWORD;
+      nasHost = account.host;
+      nasUser = account.user;
+      nasPassword = account.password;
     } else {
-      nasHost = req.headers['x-nas-host'] || DEFAULT_NAS_HOST;
-      nasUser = req.headers['x-nas-user'] || process.env.SYNOLOGY_USER;
-      nasPassword = req.headers['x-nas-password'] || process.env.SYNOLOGY_PASSWORD;
+      const nasIp = req.tokenEntry?.nasIp || req.headers['x-nas-ip'];
+      if (nasIp) {
+        const entry = findNasEntry(nasIp);
+        if (!entry) {
+          const available = nasRegistry.map((e) => `${e.name}(${e.ip})`).join(', ') || '(注册表为空)';
+          return res.status(400).json({
+            jsonrpc: '2.0',
+            error: { code: -32000, message: `unknown NASIP: ${nasIp}; available: ${available}` },
+            id: null,
+          });
+        }
+        nasHost = entry.host;
+        nasUser = req.headers['x-nas-user'] || entry.user || process.env.SYNOLOGY_USER;
+        nasPassword = req.headers['x-nas-password'] || entry.password || process.env.SYNOLOGY_PASSWORD;
+      } else {
+        nasHost = req.headers['x-nas-host'] || DEFAULT_NAS_HOST;
+        nasUser = req.headers['x-nas-user'] || process.env.SYNOLOGY_USER;
+        nasPassword = req.headers['x-nas-password'] || process.env.SYNOLOGY_PASSWORD;
+      }
     }
     if (!nasHost || !nasUser || !nasPassword) {
       return res.status(400).json({
@@ -196,5 +218,6 @@ app.listen(PORT, () => {
   console.log(`  NAS default host: ${DEFAULT_NAS_HOST || '(由客户端 X-NAS-Host 提供)'}`);
   console.log(`  NAS registry: ${nasRegistry.length} 台 (${nasRegistry.map((e) => `${e.name}=${e.ip}`).join(', ') || '未配置，X-NAS-IP 不可用'})`);
   console.log(`  auth tokens: env=${AUTH_TOKEN ? 1 : 0}, file=${tokenStore.list().length} (未配置任何令牌则不鉴权)`);
+  console.log(`  NAS accounts: ${accountStore.list().length} 个 (nas-accounts.json)`);
   console.log(`  admin UI: ${ADMIN_TOKEN ? `http://localhost:${PORT}/admin` : 'disabled (设置 ADMIN_TOKEN 开启)'}`);
 });

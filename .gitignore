@@ -4,3 +4,4 @@ node_modules/
 test/tmp/
 nas-registry.json
 nas-tokens.json
+nas-accounts.json
